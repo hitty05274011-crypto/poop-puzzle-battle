@@ -229,9 +229,20 @@ button, select { font: inherit; }
     flex-shrink: 0;
     padding: 1px 4px;
 }
-.dpad { display: grid; grid-template-columns: repeat(3, 38px); grid-template-rows: repeat(3, 31px); gap: 3px; }
-.dpad button { background: #262c42; color: #fff; border: 1px solid #4d5880; border-radius: 7px; font-size: 14px; font-weight: bold; }
-.dpad button:active { background: #3a86ff; }
+.dpad {
+    display: grid; grid-template-columns: repeat(3, 40px); grid-template-rows: repeat(3, 34px); gap: 2px;
+    padding: 6px; border-radius: 14px; background: rgba(255,255,255,0.03);
+    touch-action: none; -webkit-user-select: none; user-select: none;
+}
+.dpad button {
+    background: #262c42; color: #fff; border: 1px solid #4d5880; border-radius: 7px;
+    font-size: 14px; font-weight: bold; pointer-events: none; transition: transform 0.05s, background 0.05s;
+}
+.dpad button.active, .dpad button:active { background: #3a86ff; border-color: #90e0ef; transform: scale(0.94); }
+.dpadCenter {
+    border-radius: 50%; background: rgba(77,88,128,0.22); border: 1px solid rgba(77,88,128,0.35);
+    margin: 5px; pointer-events: none;
+}
 .actionGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; flex: 1; }
 .touchBtn {
     padding: 9px 4px;
@@ -242,7 +253,10 @@ button, select { font: inherit; }
     font-weight: 800;
     font-size: 11.5px;
     line-height: 1.15;
+    touch-action: none;
+    transition: transform 0.05s, filter 0.05s;
 }
+.touchBtn.active, .touchBtn:active { filter: brightness(1.28); transform: scale(0.95); }
 .touchBtn.atkBtn { background: linear-gradient(135deg, #e63946, #9d0208); border-color: #ff758f; }
 .touchBtn.flushBtn { background: linear-gradient(135deg, #0096c7, #023e8a); border-color: #48cae4; }
 .touchBtn.dashBtn { background: linear-gradient(135deg, #8338ec, #3a86ff); border-color: #bdb2ff; }
@@ -313,7 +327,7 @@ button, select { font: inherit; }
     .gameMainArea { flex-direction: row; align-items: stretch; justify-content: center; gap: 6px; }
     .gameMainArea .canvasWrap { order: 2; flex: 1 1 0%; min-width: 0; height: 100%; }
     #touchControls { display: contents; }
-    .dpad { order: 1; align-self: center; grid-template-columns: repeat(3, 31px); grid-template-rows: repeat(3, 29px); gap: 2px; flex-shrink: 0; }
+    .dpad { order: 1; align-self: center; grid-template-columns: repeat(3, 32px); grid-template-rows: repeat(3, 30px); gap: 2px; padding: 5px; flex-shrink: 0; }
     .dpad button { font-size: 13px; border-radius: 6px; }
     .actionGrid { order: 3; align-self: center; width: 126px; flex: 0 0 126px; grid-template-columns: 1fr 1fr; gap: 4px; }
     .touchBtn { padding: 8px 2px; font-size: 9.5px; border-radius: 8px; }
@@ -408,10 +422,10 @@ button, select { font: inherit; }
     </div>
 
     <div id="touchControls">
-        <div class="dpad">
-            <div></div><button data-touch="Up">▲</button><div></div>
-            <button data-touch="Left">◀</button><div></div><button data-touch="Right">▶</button>
-            <div></div><button data-touch="Down">▼</button><div></div>
+        <div class="dpad" id="dpadPad">
+            <div></div><button data-dpad="Up">▲</button><div></div>
+            <button data-dpad="Left">◀</button><div class="dpadCenter"></div><button data-dpad="Right">▶</button>
+            <div></div><button data-dpad="Down">▼</button><div></div>
         </div>
         <div class="actionGrid">
             <button class="touchBtn atkBtn" data-touch="Space" data-i18n="btnTouchAtk">⚔️ たべる/こうげき</button>
@@ -966,28 +980,182 @@ class Game {
         this.cleanups.push(() => { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); });
 
         const keyMap = { Up:'ArrowUp', Down:'ArrowDown', Left:'ArrowLeft', Right:'ArrowRight', Space:'Space', Shift:'ShiftLeft', Flush:'KeyE', Dash:'KeyZ' };
+        const dpad = document.getElementById('dpadPad');
+        const dpadDirs = ['Up', 'Down', 'Left', 'Right'];
+        const dpadBtns = Object.fromEntries(dpadDirs.map(d => [d, dpad ? dpad.querySelector(`[data-dpad="${d}"]`) : null]));
+        const activeDpadTouches = new Set();
+        let mouseDpadDown = false;
+        let mousePos = null;
+
+        const calcDpadDirs = (clientX, clientY) => {
+            if (!dpad) return [];
+            const r = dpad.getBoundingClientRect();
+            const cx = r.left + r.width / 2;
+            const cy = r.top + r.height / 2;
+            const dx = clientX - cx;
+            const dy = clientY - cy;
+            const dead = Math.min(r.width, r.height) * 0.11;
+            if (Math.hypot(dx, dy) < dead) return [];
+            const ang = Math.atan2(dy, dx) * 180 / Math.PI;
+            const res = [];
+            if (Math.abs(ang) < 67.5) res.push('Right');
+            if (Math.abs(ang) > 112.5) res.push('Left');
+            if (ang > 22.5 && ang < 157.5) res.push('Down');
+            if (ang < -22.5 && ang > -157.5) res.push('Up');
+            return res;
+        };
+
+        const syncDpadFromTouchList = (touchList) => {
+            const pressed = new Set();
+            if (touchList) {
+                for (let i = 0; i < touchList.length; i++) {
+                    const t = touchList[i];
+                    if (activeDpadTouches.has(t.identifier)) {
+                        calcDpadDirs(t.clientX, t.clientY).forEach(d => pressed.add(d));
+                    }
+                }
+            }
+            if (mouseDpadDown && mousePos) {
+                calcDpadDirs(mousePos.x, mousePos.y).forEach(d => pressed.add(d));
+            }
+            dpadDirs.forEach(d => {
+                const on = pressed.has(d);
+                this.setInput(keyMap[d], 'dpad', on);
+                if (dpadBtns[d]) dpadBtns[d].classList.toggle('active', on);
+            });
+        };
+
+        if (dpad) {
+            const onDpadTouchStart = e => {
+                e.preventDefault();
+                sfx.init();
+                for (let i = 0; i < e.changedTouches.length; i++) activeDpadTouches.add(e.changedTouches[i].identifier);
+                syncDpadFromTouchList(e.touches);
+            };
+            const onDpadTouchMove = e => {
+                if (activeDpadTouches.size === 0) return;
+                e.preventDefault();
+                syncDpadFromTouchList(e.touches);
+            };
+            const onDpadTouchEnd = e => {
+                for (let i = 0; i < e.changedTouches.length; i++) activeDpadTouches.delete(e.changedTouches[i].identifier);
+                if (e.cancelable) e.preventDefault();
+                syncDpadFromTouchList(e.touches);
+            };
+            const onDpadMouseDown = e => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                sfx.init();
+                mouseDpadDown = true;
+                mousePos = { x: e.clientX, y: e.clientY };
+                syncDpadFromTouchList(null);
+            };
+            const onDpadMouseMove = e => {
+                if (!mouseDpadDown) return;
+                mousePos = { x: e.clientX, y: e.clientY };
+                syncDpadFromTouchList(null);
+            };
+            const onDpadMouseUp = () => {
+                if (!mouseDpadDown) return;
+                mouseDpadDown = false;
+                mousePos = null;
+                syncDpadFromTouchList(null);
+            };
+            const noMenu = e => e.preventDefault();
+            dpad.addEventListener('touchstart', onDpadTouchStart, { passive: false });
+            dpad.addEventListener('touchmove', onDpadTouchMove, { passive: false });
+            dpad.addEventListener('touchend', onDpadTouchEnd, { passive: false });
+            dpad.addEventListener('touchcancel', onDpadTouchEnd, { passive: false });
+            dpad.addEventListener('mousedown', onDpadMouseDown);
+            window.addEventListener('mousemove', onDpadMouseMove);
+            window.addEventListener('mouseup', onDpadMouseUp);
+            dpad.addEventListener('contextmenu', noMenu);
+            this.cleanups.push(() => {
+                activeDpadTouches.clear();
+                mouseDpadDown = false;
+                syncDpadFromTouchList(null);
+                dpad.removeEventListener('touchstart', onDpadTouchStart);
+                dpad.removeEventListener('touchmove', onDpadTouchMove);
+                dpad.removeEventListener('touchend', onDpadTouchEnd);
+                dpad.removeEventListener('touchcancel', onDpadTouchEnd);
+                dpad.removeEventListener('mousedown', onDpadMouseDown);
+                window.removeEventListener('mousemove', onDpadMouseMove);
+                window.removeEventListener('mouseup', onDpadMouseUp);
+                dpad.removeEventListener('contextmenu', noMenu);
+            });
+        }
+
+        const clearAllInputs = () => {
+            activeDpadTouches.clear();
+            mouseDpadDown = false;
+            mousePos = null;
+            syncDpadFromTouchList(null);
+            this.keySources.clear();
+            Object.keys(this.keys).forEach(k => this.keys[k] = false);
+            document.querySelectorAll('[data-touch].active').forEach(el => el.classList.remove('active'));
+        };
+        const onVis = () => { if (document.hidden) clearAllInputs(); };
+        window.addEventListener('blur', clearAllInputs);
+        document.addEventListener('visibilitychange', onVis);
+        this.cleanups.push(() => {
+            window.removeEventListener('blur', clearAllInputs);
+            document.removeEventListener('visibilitychange', onVis);
+        });
+
         document.querySelectorAll('[data-touch]').forEach((btn, idx) => {
             const code = keyMap[btn.getAttribute('data-touch')];
-            const ptrs = new Set();
-            const down = e => { e.preventDefault(); sfx.init(); ptrs.add(e.pointerId); this.setInput(code, `t-${idx}-${e.pointerId}`, true); };
-            const up = e => { e.preventDefault(); if (ptrs.delete(e.pointerId)) this.setInput(code, `t-${idx}-${e.pointerId}`, false); };
+            const touches = new Set();
+            let mouseDown = false;
+            const syncBtn = () => btn.classList.toggle('active', touches.size > 0 || mouseDown);
+            const onTouchStart = e => {
+                e.preventDefault();
+                sfx.init();
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    const tid = e.changedTouches[i].identifier;
+                    touches.add(tid);
+                    this.setInput(code, `tb-${idx}-${tid}`, true);
+                }
+                syncBtn();
+            };
+            const onTouchEnd = e => {
+                if (e.cancelable) e.preventDefault();
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    const tid = e.changedTouches[i].identifier;
+                    if (touches.delete(tid)) this.setInput(code, `tb-${idx}-${tid}`, false);
+                }
+                syncBtn();
+            };
+            const onMouseDown = e => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                sfx.init();
+                mouseDown = true;
+                this.setInput(code, `mb-${idx}`, true);
+                syncBtn();
+            };
+            const onMouseUp = () => {
+                if (!mouseDown) return;
+                mouseDown = false;
+                this.setInput(code, `mb-${idx}`, false);
+                syncBtn();
+            };
             const noMenu = e => e.preventDefault();
-            const noTouch = e => e.preventDefault();
-            btn.addEventListener('touchstart', noTouch, { passive: false });
-            btn.addEventListener('touchend', noTouch, { passive: false });
-            btn.addEventListener('pointerdown', down);
-            btn.addEventListener('pointerup', up);
-            btn.addEventListener('pointercancel', up);
-            btn.addEventListener('lostpointercapture', up);
+            btn.addEventListener('touchstart', onTouchStart, { passive: false });
+            btn.addEventListener('touchend', onTouchEnd, { passive: false });
+            btn.addEventListener('touchcancel', onTouchEnd, { passive: false });
+            btn.addEventListener('mousedown', onMouseDown);
+            window.addEventListener('mouseup', onMouseUp);
             btn.addEventListener('contextmenu', noMenu);
             this.cleanups.push(() => {
-                ptrs.forEach(pid => this.setInput(code, `t-${idx}-${pid}`, false));
-                btn.removeEventListener('pointerdown', down);
-                btn.removeEventListener('pointerup', up);
-                btn.removeEventListener('touchstart', noTouch);
-                btn.removeEventListener('touchend', noTouch);
-                btn.removeEventListener('pointercancel', up);
-                btn.removeEventListener('lostpointercapture', up);
+                touches.forEach(tid => this.setInput(code, `tb-${idx}-${tid}`, false));
+                touches.clear();
+                if (mouseDown) { mouseDown = false; this.setInput(code, `mb-${idx}`, false); }
+                syncBtn();
+                btn.removeEventListener('touchstart', onTouchStart);
+                btn.removeEventListener('touchend', onTouchEnd);
+                btn.removeEventListener('touchcancel', onTouchEnd);
+                btn.removeEventListener('mousedown', onMouseDown);
+                window.removeEventListener('mouseup', onMouseUp);
                 btn.removeEventListener('contextmenu', noMenu);
             });
         });
